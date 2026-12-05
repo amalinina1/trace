@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000">
+<title>Обводка по камере</title>
+<style>
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;background:#000;color:#fff;font:16px/1.4 -apple-system,system-ui,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+#stage{position:fixed;inset:0;overflow:hidden}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#ov{position:absolute;left:50%;top:50%;transform-origin:center;pointer-events:none;max-width:none;will-change:transform,opacity}
+#top,#bar{position:fixed;left:0;right:0;display:flex;gap:8px;align-items:center;padding:10px 12px;z-index:5}
+#top{top:0;padding-top:max(10px,env(safe-area-inset-top));background:linear-gradient(#000a,#0000)}
+#bar{bottom:0;flex-wrap:wrap;justify-content:center;padding-bottom:max(12px,env(safe-area-inset-bottom));background:linear-gradient(#0000,#000c 35%)}
+button,label.btn{appearance:none;border:0;background:#ffffff26;color:#fff;font:600 14px/1 inherit;font-family:inherit;padding:0 14px;min-height:44px;border-radius:22px;display:inline-flex;align-items:center;gap:6px;backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+button.on{background:#ffd60a;color:#000}
+#rec.on{background:#ff3b30;color:#fff}
+.row{display:flex;align-items:center;gap:10px;width:100%;max-width:520px}
+.row span{font-size:13px;opacity:.8;white-space:nowrap}
+input[type=range]{flex:1;height:44px;accent-color:#ffd60a}
+#start{position:fixed;inset:0;z-index:10;display:grid;place-items:center;background:#111;padding:24px;text-align:center}
+#start div{max-width:380px}
+#start h1{font-size:30px;line-height:1.1;margin-bottom:12px}
+#start p{opacity:.75;margin-bottom:22px}
+#start button{background:#ffd60a;color:#000;font-size:17px;padding:0 26px;min-height:52px;border-radius:26px}
+#msg{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);background:#000c;padding:14px 18px;border-radius:14px;z-index:6;display:none;text-align:center;max-width:85vw}
+#hint{flex:1;font-size:13px;opacity:.8}
+#file{display:none}
+#dl{display:none}
+</style>
+</head>
+<body>
+<div id="start"><div>
+  <h1>Обводка по камере</h1>
+  <p>Закрепи телефон над листом (на стакане или штативе), выбери картинку и обводи её карандашом, глядя в экран.</p>
+  <button id="go">Включить камеру</button>
+</div></div>
+
+<div id="stage">
+  <video id="cam" playsinline muted autoplay></video>
+  <img id="ov" alt="">
+</div>
+
+<div id="top">
+  <label class="btn" for="file">🖼 Картинка</label>
+  <input id="file" type="file" accept="image/*">
+  <span id="hint">Один палец — двигать, два — масштаб и поворот</span>
+  <button id="lock" title="Заблокировать">🔓</button>
+</div>
+
+<div id="bar">
+  <div class="row"><span>Прозрачность</span><input id="op" type="range" min="0" max="1" step="0.01" value="0.5"></div>
+  <button id="lines">Контур</button>
+  <button id="flip">Отразить</button>
+  <button id="hide">Скрыть</button>
+  <button id="torch">Фонарик</button>
+  <button id="rec">● Запись</button>
+  <a id="dl" class="btn" download="drawing.mp4"><button>⬇ Видео</button></a>
+</div>
+<div id="msg"></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const cam=$('cam'),ov=$('ov'),msg=$('msg');
+let stream=null,track=null,locked=false,flipped=false,lines=false,hidden=false,torch=false;
+let s={x:0,y:0,k:1,r:0};
+const say=(t,ms=2200)=>{msg.textContent=t;msg.style.display='block';clearTimeout(say.t);say.t=setTimeout(()=>msg.style.display='none',ms)};
+
+function apply(){
+  ov.style.transform=`translate(-50%,-50%) translate(${s.x}px,${s.y}px) rotate(${s.r}rad) scale(${s.k*(flipped?-1:1)},${s.k})`;
+  ov.style.opacity=hidden?0:$('op').value;
+  ov.style.filter=lines?'grayscale(1) contrast(2.2) brightness(1.1)':'none';
+}
+
+async function startCam(){
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
+    cam.srcObject=stream;track=stream.getVideoTracks()[0];
+    $('start').style.display='none';
+    try{await navigator.wakeLock?.request('screen')}catch(e){}
+    if(!ov.src) say('Теперь выбери картинку ↑',2500);
+  }catch(e){
+    $('start').querySelector('p').textContent='Камера недоступна: '+e.message+'. Открой страницу в Safari по https и разреши доступ к камере.';
+  }
+}
+$('go').onclick=startCam;
+
+$('file').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  ov.onload=()=>{
+    const w=innerWidth*0.8;ov.style.width=w+'px';ov.style.height='auto';
+    s={x:0,y:0,k:1,r:0};apply();
+  };
+  ov.src=URL.createObjectURL(f);
+};
+
+$('op').oninput=apply;
+$('lock').onclick=function(){locked=!locked;this.textContent=locked?'🔒':'🔓';this.classList.toggle('on',locked);$('hint').textContent=locked?'Картинка закреплена':'Один палец — двигать, два — масштаб и поворот'};
+$('flip').onclick=function(){flipped=!flipped;this.classList.toggle('on',flipped);apply()};
+$('lines').onclick=function(){lines=!lines;this.classList.toggle('on',lines);apply()};
+$('hide').onclick=function(){hidden=!hidden;this.classList.toggle('on',hidden);apply()};
+$('torch').onclick=async function(){
+  try{torch=!torch;await track.applyConstraints({advanced:[{torch}]});this.classList.toggle('on',torch)}
+  catch(e){torch=false;say('Фонарик на этом устройстве из браузера не управляется')}
+};
+
+/* жесты */
+const pts=new Map();let g=null;
+const stage=$('stage');
+function snap(){
+  const a=[...pts.values()];
+  if(a.length===1)return{x:a[0].x,y:a[0].y,s:{...s}};
+  const [p,q]=a;return{cx:(p.x+q.x)/2,cy:(p.y+q.y)/2,d:Math.hypot(q.x-p.x,q.y-p.y),a:Math.atan2(q.y-p.y,q.x-p.x),s:{...s}};
+}
+stage.addEventListener('pointerdown',e=>{if(locked)return;stage.setPointerCapture(e.pointerId);pts.set(e.pointerId,{x:e.clientX,y:e.clientY});g=snap()});
+stage.addEventListener('pointermove',e=>{
+  if(locked||!pts.has(e.pointerId))return;pts.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  const a=[...pts.values()];
+  if(a.length===1&&g.x!==undefined){s.x=g.s.x+a[0].x-g.x;s.y=g.s.y+a[0].y-g.y}
+  else if(a.length>=2&&g.d){
+    const [p,q]=a,cx=(p.x+q.x)/2,cy=(p.y+q.y)/2;
+    s.k=Math.max(.1,g.s.k*Math.hypot(q.x-p.x,q.y-p.y)/g.d);
+    s.r=g.s.r+Math.atan2(q.y-p.y,q.x-p.x)-g.a;
+    s.x=g.s.x+cx-g.cx;s.y=g.s.y+cy-g.cy;
+  }
+  apply();
+});
+const up=e=>{pts.delete(e.pointerId);g=pts.size?snap():null};
+stage.addEventListener('pointerup',up);stage.addEventListener('pointercancel',up);
+
+/* запись процесса */
+let rec=null,chunks=[];
+$('rec').onclick=function(){
+  if(!stream)return;
+  if(rec&&rec.state==='recording'){rec.stop();return}
+  const type=['video/mp4','video/webm;codecs=vp9','video/webm'].find(t=>window.MediaRecorder&&MediaRecorder.isTypeSupported(t));
+  if(!type){say('Запись видео в этом браузере не поддерживается');return}
+  chunks=[];rec=new MediaRecorder(stream,{mimeType:type});
+  rec.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+  rec.onstop=()=>{
+    const b=new Blob(chunks,{type});const a=$('dl');
+    a.href=URL.createObjectURL(b);a.download='drawing.'+(type.includes('mp4')?'mp4':'webm');a.style.display='inline-flex';
+    this.classList.remove('on');this.textContent='● Запись';say('Видео готово — нажми «Видео»');
+  };
+  rec.start(1000);this.classList.add('on');this.textContent='■ Стоп';
+};
+apply();
+}
+</script>
+</body>
+</html>
