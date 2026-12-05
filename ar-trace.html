@@ -11,7 +11,16 @@
 html,body{height:100%;background:#000;color:#fff;font:16px/1.4 -apple-system,system-ui,sans-serif;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
 #stage{position:fixed;inset:0;overflow:hidden}
 video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
-#ov{position:absolute;left:50%;top:50%;transform-origin:center;pointer-events:none;max-width:none;will-change:transform,opacity}
+#ov{position:absolute;left:50%;top:50%;transform-origin:center;pointer-events:none;will-change:transform}
+#pic{display:block;max-width:none;width:100%}
+#grid{position:absolute;inset:0;width:100%;height:100%;overflow:visible;display:none}
+#gridrow{display:none}
+#gridrow.show{display:flex}
+.row input[type=number]{width:64px;height:40px;border:0;border-radius:10px;background:#ffffff26;color:#fff;font-size:16px;text-align:center}
+#cellinfo{font-size:13px;opacity:.9;width:100%;text-align:center;display:none}
+#cellinfo.show{display:block}
+.sw{width:28px;height:28px;border-radius:50%;border:2px solid #fff6;padding:0;min-height:28px}
+.sw.on{border-color:#fff}
 #top,#bar{position:fixed;left:0;right:0;display:flex;gap:8px;align-items:center;padding:10px 12px;z-index:5}
 #top{top:0;padding-top:max(10px,env(safe-area-inset-top));background:linear-gradient(#000a,#0000)}
 #bar{bottom:0;flex-wrap:wrap;justify-content:center;padding-bottom:max(12px,env(safe-area-inset-bottom));background:linear-gradient(#0000,#000c 35%)}
@@ -41,7 +50,7 @@ input[type=range]{flex:1;height:44px;accent-color:#ffd60a}
 
 <div id="stage">
   <video id="cam" playsinline muted autoplay></video>
-  <img id="ov" alt="">
+  <div id="ov"><img id="pic" alt=""><svg id="grid"></svg></div>
 </div>
 
 <div id="top">
@@ -53,6 +62,10 @@ input[type=range]{flex:1;height:44px;accent-color:#ffd60a}
 
 <div id="bar">
   <div class="row"><span>Прозрачность</span><input id="op" type="range" min="0" max="1" step="0.01" value="0.5"></div>
+  <div class="row" id="gridrow"><span>Квадратов в ширину</span><input id="cols" type="range" min="2" max="16" step="1" value="6"><span id="colsv">6</span></div>
+  <div class="row" id="gridrow2" style="display:none"><span>Ширина рисунка на листе, см</span><input id="paperw" type="number" min="1" max="200" step="0.5" value="20" inputmode="decimal"><button class="sw on" data-c="#ff2d55" style="background:#ff2d55"></button><button class="sw" data-c="#00e5ff" style="background:#00e5ff"></button><button class="sw" data-c="#ffffff" style="background:#fff"></button></div>
+  <div id="cellinfo"></div>
+  <button id="gridb">Сетка</button>
   <button id="lines">Контур</button>
   <button id="flip">Отразить</button>
   <button id="hide">Скрыть</button>
@@ -65,15 +78,16 @@ input[type=range]{flex:1;height:44px;accent-color:#ffd60a}
 <script>
 {
 const $=id=>document.getElementById(id);
-const cam=$('cam'),ov=$('ov'),msg=$('msg');
+const cam=$('cam'),ov=$('ov'),pic=$('pic'),grid=$('grid'),msg=$('msg');
+let gridOn=false,gcol='#ff2d55';
 let stream=null,track=null,locked=false,flipped=false,lines=false,hidden=false,torch=false;
 let s={x:0,y:0,k:1,r:0};
 const say=(t,ms=2200)=>{msg.textContent=t;msg.style.display='block';clearTimeout(say.t);say.t=setTimeout(()=>msg.style.display='none',ms)};
 
 function apply(){
   ov.style.transform=`translate(-50%,-50%) translate(${s.x}px,${s.y}px) rotate(${s.r}rad) scale(${s.k*(flipped?-1:1)},${s.k})`;
-  ov.style.opacity=hidden?0:$('op').value;
-  ov.style.filter=lines?'grayscale(1) contrast(2.2) brightness(1.1)':'none';
+  pic.style.opacity=hidden?0:$('op').value;
+  pic.style.filter=lines?'grayscale(1) contrast(2.2) brightness(1.1)':'none';
 }
 
 async function startCam(){
@@ -82,7 +96,7 @@ async function startCam(){
     cam.srcObject=stream;track=stream.getVideoTracks()[0];
     $('start').style.display='none';
     try{await navigator.wakeLock?.request('screen')}catch(e){}
-    if(!ov.src) say('Теперь выбери картинку ↑',2500);
+    if(!pic.src) say('Теперь выбери картинку ↑',2500);
   }catch(e){
     $('start').querySelector('p').textContent='Камера недоступна: '+e.message+'. Открой страницу в Safari по https и разреши доступ к камере.';
   }
@@ -91,11 +105,11 @@ $('go').onclick=startCam;
 
 $('file').onchange=e=>{
   const f=e.target.files[0];if(!f)return;
-  ov.onload=()=>{
-    const w=innerWidth*0.8;ov.style.width=w+'px';ov.style.height='auto';
-    s={x:0,y:0,k:1,r:0};apply();
+  pic.onload=()=>{
+    ov.style.width=innerWidth*0.8+'px';
+    s={x:0,y:0,k:1,r:0};apply();drawGrid();
   };
-  ov.src=URL.createObjectURL(f);
+  pic.src=URL.createObjectURL(f);
 };
 
 $('op').oninput=apply;
@@ -107,6 +121,35 @@ $('torch').onclick=async function(){
   try{torch=!torch;await track.applyConstraints({advanced:[{torch}]});this.classList.toggle('on',torch)}
   catch(e){torch=false;say('Фонарик на этом устройстве из браузера не управляется')}
 };
+
+/* сетка */
+const L=i=>{let t='';i++;while(i>0){i--;t=String.fromCharCode(65+i%26)+t;i=Math.floor(i/26)}return t};
+function drawGrid(){
+  const on=gridOn&&pic.naturalWidth;
+  grid.style.display=on?'block':'none';$('cellinfo').classList.toggle('show',!!on);
+  if(!on)return;
+  const n=+$('cols').value,W=pic.clientWidth,H=pic.clientHeight,c=W/n,rows=Math.ceil(H/c-0.001);
+  grid.setAttribute('viewBox',`0 0 ${W} ${H}`);
+  let h='';
+  for(let i=0;i<=n;i++)h+=`<line x1="${i*c}" y1="0" x2="${i*c}" y2="${Math.min(H,rows*c)}"/>`;
+  for(let j=0;j<=rows;j++){const y=Math.min(j*c,H);h+=`<line x1="0" y1="${y}" x2="${W}" y2="${y}"/>`}
+  const fs=Math.max(7,Math.min(c*0.22,16));
+  for(let j=0;j<rows;j++)for(let i=0;i<n;i++)h+=`<text x="${i*c+3}" y="${j*c+fs+1}">${L(i)}${j+1}</text>`;
+  grid.innerHTML=`<g stroke="${gcol}" stroke-width="1.5" vector-effect="non-scaling-stroke" style="vector-effect:non-scaling-stroke">${h.replace(/<text[^]*$/,'')}</g><g fill="${gcol}" font-size="${fs}" font-family="system-ui" font-weight="700" paint-order="stroke" stroke="#000" stroke-width="2">${h.match(/<text[^]*$/)?.[0]||''}</g>`;
+  grid.querySelectorAll('line').forEach(l=>l.setAttribute('vector-effect','non-scaling-stroke'));
+  const pw=parseFloat(String($('paperw').value).replace(',','.'))||0,cm=pw/n,ph=cm*H/c;
+  $('cellinfo').textContent=pw?`На листе: сетка ${n} × ${rows}, квадрат ${cm.toFixed(1).replace('.',',')} см, рисунок ≈ ${pw} × ${ph.toFixed(1).replace('.',',')} см`:'Укажи ширину рисунка на листе';
+}
+$('gridb').onclick=function(){
+  gridOn=!gridOn;this.classList.toggle('on',gridOn);
+  $('gridrow').classList.toggle('show',gridOn);$('gridrow2').style.display=gridOn?'flex':'none';
+  if(gridOn&&!pic.src)say('Сначала выбери картинку');
+  drawGrid();
+};
+$('cols').oninput=()=>{$('colsv').textContent=$('cols').value;drawGrid()};
+$('paperw').oninput=drawGrid;
+document.querySelectorAll('.sw').forEach(b=>b.onclick=()=>{document.querySelectorAll('.sw').forEach(x=>x.classList.remove('on'));b.classList.add('on');gcol=b.dataset.c;drawGrid()});
+addEventListener('resize',drawGrid);
 
 /* жесты */
 const pts=new Map();let g=null;
